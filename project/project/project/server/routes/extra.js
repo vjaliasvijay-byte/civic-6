@@ -2,7 +2,7 @@
 import { Router } from 'express';
 import db from '../db.js';
 import { runEscalations } from '../escalation.js';
-import { windowFor } from '../config.js';
+import { windowFor, deadlineFor } from '../config.js';
 import { badRequest, isNonEmptyString } from './util.js';
 import { simNow, nowFor, shape, complaintView, areaOf } from '../view.js';
 import { actionLimit, deviceKey } from '../rateLimit.js';
@@ -25,15 +25,18 @@ router.post('/complaints/:id/verify', actionLimit('action'), (req, res) => {
     db.logEvent(id, { kind: 'VERIFIED', level: c.current_level, reason: 'Resident confirmed the problem is fixed', at: iso(now) });
   } else {
     // Closed but not fixed: reopen, reset the deadline for the current level, keep the ladder position.
+    const { ms, reason } = deadlineFor(c.severity, { locationText: c.location_text, originalText: c.original_text, supportCount: c.support_count || 0 });
     db.setFields(id, {
       status: c.current_level > 1 ? 'ESCALATED' : 'OPEN',
       resolved_at: null,
       verified: null,
       reopen_count: (c.reopen_count || 0) + 1,
-      level_deadline: iso(now + windowFor(c.severity)),
+      level_deadline: iso(now + ms),
+      deadline_reason: reason,
       updated_at: iso(now),
     });
     db.logEvent(id, { kind: 'REOPENED', level: c.current_level, reason: 'Resident reported the problem is NOT fixed; complaint reopened', at: iso(now) });
+    notifyReopen(db.getComplaint(id), { atIso: iso(now) });
   }
   return res.json(complaintView(id));
 });
@@ -60,6 +63,7 @@ router.post('/complaints/:id/support', actionLimit('action'), (req, res) => {
 
 import { issueToken, verifyToken, verifyPassword, isLockedOut, recordFailure, clearFailures } from '../auth.js';
 import { insertAudit, getAudit, getOfficerByUsername } from '../db.js';
+import { notifyAck, notifyResolve, notifyReopen } from '../notify.js';
 
 const LEGACY_PIN = () => (process.env.LEGACY_PIN !== undefined ? process.env.LEGACY_PIN === '1' : process.env.NODE_ENV !== 'production');
 const DEMO_PIN = () => process.env.OFFICER_PIN || '2026';
@@ -154,6 +158,7 @@ router.post('/officer/complaints/:id/ack', (req, res) => {
     db.setFields(id, { ack_at: iso(nowFor(c)) });
     db.logEvent(id, { kind: 'ACK', level: c.current_level, reason: 'Acknowledged by officer (simulated). Deadline is unchanged.', at: iso(nowFor(c)) });
     audit(req.officer.username, 'ACK', id, `level ${c.current_level}`);
+    notifyAck(c, { officerName: req.officer.name, atIso: iso(nowFor(c)) });
   }
   res.json(complaintView(id));
 });
@@ -169,6 +174,7 @@ router.post('/officer/complaints/:id/resolve', (req, res) => {
   db.setFields(id, { resolution_note: note });
   db.logEvent(id, { kind: 'RESOLVED', level: c.current_level, reason: `Resolved by officer (simulated): ${note}`, at: iso(nowFor(c)) });
   audit(req.officer.username, 'RESOLVE', id, note);
+  notifyResolve(c, { note, atIso: iso(nowFor(c)) });
   res.json(complaintView(id));
 });
 
@@ -179,7 +185,94 @@ router.get('/officer/audit', (req, res) => {
   return res.json({ simulated: true, entries: getAudit(limit) });
 });
 
-// ---------- usage telemetry: client events -> "Field accuracy (real users)" ----------
+// ---------- notifications outbox (Batch 5) ----------
+
+// Officers see the outbox; non-admins only messages for their level.
+router.get('/officer/notifications', (req, res) => {
+  const limit = Math.min(parseInt(String(req.query.limit || '200'), 10) || 200, 500);
+  let rows = db.getNotifications(limit);
+  if (req.officer.level !== 'admin') rows = rows.filter((n) => n.complaint_id && String(n.recipient_role) === String(req.officer.level));
+  return res.json({ simulated: true, notifications: rows });
+});
+
+// ---------- accountability (Batch 5, public): per level and per area ----------
+// Every metric carries n so the UI can show how much data backs it.
+
+const avgMs = (xs) => (xs.length ? Math.round(xs.reduce((s, x) => s + x, 0) / xs.length / 60000) : null); // minutes
+const rate = (num, den) => (den ? Math.round((num / den) * 1000) / 10 : null);
+
+export function accountabilityFor(rows, nowMs) {
+  const bucket = (key) => {
+    const out = {};
+    for (const c of rows) {
+      const k = key(c);
+      (out[k] ||= []).push(c);
+    }
+    return out;
+  };
+
+  const metrics = (list) => {
+    const open = list.filter((c) => c.status !== 'RESOLVED');
+    const acked = list.filter((c) => c.ack_at);
+    const resolved = list.filter((c) => c.resolved_at);
+    const confirmed = list.filter((c) => c.verified === 1);
+    const reopened = list.filter((c) => (c.reopen_count || 0) > 0);
+    const overdue = open.filter((c) => new Date(c.level_deadline).getTime() < nowFor(c));
+    const hrs = (a, b) => new Date(b).getTime() - new Date(a).getTime();
+    return {
+      handled: list.length,
+      avgAckHours: acked.length ? Math.round(acked.reduce((s, c) => s + hrs(c.created_at, c.ack_at), 0) / acked.length / 3600000 * 10) / 10 : null,
+      avgResolveHours: resolved.length ? Math.round(resolved.reduce((s, c) => s + hrs(c.created_at, c.resolved_at), 0) / resolved.length / 3600000 * 10) / 10 : null,
+      overdueRate: rate(overdue.length, open.length),
+      reopenRate: rate(reopened.length, list.length),
+      confirmedFixedRate: rate(confirmed.length, resolved.length),
+      n: { handled: list.length, ack: acked.length, resolve: resolved.length, overdue: open.length, confirmedFixed: confirmed.length },
+    };
+  };
+
+  const byLevel = {};
+  for (const [level, list] of Object.entries(bucket((c) => String(c.current_level)))) byLevel[level] = metrics(list);
+  const byAreaRaw = bucket((c) => areaOf(c.location_text));
+  const byArea = Object.entries(byAreaRaw).map(([area, list]) => ({ area, ...metrics(list) }))
+    .sort((a, b) => b.handled - a.handled || a.area.localeCompare(b.area));
+  return { byLevel, byArea };
+}
+
+router.get('/accountability', (_req, res) => {
+  runEscalations(simNow());
+  const rows = db.getAllComplaints();
+  const out = accountabilityFor(rows, simNow());
+  return res.json({ simulated: true, note: 'Sample data is included and is not real performance. Every metric carries n; treat small n as directional only.', ...out });
+});
+
+// ---------- CSV export (Batch 5, officers only) ----------
+// Formula-injection-safe: a leading = + - @ is prefixed with ' so spreadsheet
+// apps treat the cell as text, not a formula.
+
+export function csvCell(v) {
+  let s = v === null || v === undefined ? '' : String(v);
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  if (/[",\n\r]/.test(s)) s = `"${s.replace(/"/g, '""')}"`;
+  return s;
+}
+
+router.get('/officer/export.csv', officerAuth, (req, res) => {
+  runEscalations(simNow());
+  const rows = db.getAllComplaints().map(shape).filter((c) => canSee(req.officer, c));
+  const header = ['id', 'category', 'location', 'city', 'severity', 'status', 'level', 'deadline', 'created_at', 'resolved_at', 'support_count', 'reopen_count', 'verified', 'deadline_reason', 'resolution_note'];
+  const lines = [header.join(',')];
+  for (const c of rows) {
+    lines.push([
+      c.id, c.category, c.location_text, c.city, c.severity, c.status, c.current_level,
+      c.level_deadline, c.created_at, c.resolved_at, c.support_count || 0, c.reopen_count || 0,
+      c.verified === 1 ? 'yes' : c.verified === 0 ? 'no' : '', c.deadline_reason || '', c.resolution_note || '',
+    ].map(csvCell).join(','));
+  }
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="civicladder-complaints-${new Date(simNow()).toISOString().slice(0, 10)}.csv"`);
+  return res.send(`\uFEFF${lines.join('\r\n')}\r\n`);
+});
+
 
 // Whitelist: only these event names are accepted. meta is validated as a small flat object.
 const EVENT_WHITELIST = new Set(['draft_shown', 'draft_corrected', 'confirmed', 'cancelled', 'voice_error', 'fallback_to_typed']);
@@ -292,6 +385,7 @@ router.get('/analytics', (_req, res) => {
     hotspots: Object.values(byArea).sort((a, b) => b.total - a.total || b.overdue - a.overdue).slice(0, 8),
     timeToFile: { voice: avg('voice'), typed: avg('typed'), note: 'Real (non-sample) complaints only; sample size shown as n.' },
     fieldAccuracy: computeFieldAccuracy(db.getUsageEvents()),
+    accountability: accountabilityFor(rows, simNow()),
   });
 });
 

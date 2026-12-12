@@ -1,6 +1,6 @@
 // StatusView: full status for one complaint (used by voice status answers and My complaints).
 import { useEffect, useState } from 'react';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Timer } from 'lucide-react';
 import OfficerLadder from './OfficerLadder';
 import { getComplaint } from '@/api/client';
 import VerifyCard from './VerifyCard';
@@ -55,6 +55,11 @@ export default function StatusView({ complaintId, lang, onBack, initialComplaint
         <div className="text-sm text-ink/60 mt-1">
           {t('deadline')}: <span className="font-semibold text-ink">{new Date(complaint.level_deadline).toLocaleString(lang === 'ta' ? 'ta-IN' : 'en-IN', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true })}</span>
         </div>
+        {complaint.deadline_reason && (
+          <div className="inline-flex items-center gap-1.5 mt-3 mr-2 bg-warn-wash text-warn rounded-full px-3 py-1 text-xs font-bold" title="Deadline shortened for a high-priority location or strong resident support">
+            <Timer size={13} /> Shortened: {complaint.deadline_reason}
+          </div>
+        )}
         {complaint.is_demo === 1 && <div className="inline-flex mt-3 mr-2 border border-ink/20 text-ink/55 rounded-full px-3 py-1 text-xs font-semibold">Sample data</div>}
         {complaint.support_count > 0 && <div className="inline-flex mt-3 mr-2 bg-accent-wash text-accent-dark rounded-full px-3 py-1 text-xs font-bold">{complaint.support_count + 1} people reported this</div>}
         {complaint.reopen_count > 0 && <div className="inline-flex mt-3 mr-2 bg-warn-wash text-warn rounded-full px-3 py-1 text-xs font-bold">Reopened ×{complaint.reopen_count}</div>}

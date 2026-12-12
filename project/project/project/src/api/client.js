@@ -114,6 +114,7 @@ export async function health() {
 export const advanceComplaint = (id, days) => request(`/api/complaints/${encodeURIComponent(id)}/advance`, { method: 'POST', body: JSON.stringify({ days }) });
 export const verifyComplaint = (id, fixed) => request(`/api/complaints/${encodeURIComponent(id)}/verify`, { method: 'POST', body: JSON.stringify({ fixed }) });
 export const supportComplaint = (id, clientId) => request(`/api/complaints/${encodeURIComponent(id)}/support`, { method: 'POST', body: JSON.stringify({ clientId }) });
+export const getAccountability = () => request('/api/accountability');
 export const getAnalytics = () => request('/api/analytics');
 const officer = (pin) => ({ headers: { 'x-officer-pin': pin } });
 export const officerList = (pin, params = {}) => request(`/api/officer/complaints?${new URLSearchParams(Object.entries(params).filter(([, v]) => v))}`, officer(pin));
@@ -142,7 +143,9 @@ export const officerListToken = (token, params = {}) => request(`/api/officer/co
 export const officerAckToken = (token, id) => request(`/api/officer/complaints/${encodeURIComponent(id)}/ack`, { method: 'POST', body: '{}', ...bearer(token) });
 export const officerResolveToken = (token, id, note) => request(`/api/officer/complaints/${encodeURIComponent(id)}/resolve`, { method: 'POST', body: JSON.stringify({ note }), ...bearer(token) });
 export const officerAudit = (token, limit = 200) => request(`/api/officer/audit?limit=${limit}`, {}, 'en', { retryGet: false });
+export const officerNotifications = (token, limit = 200) => request(`/api/officer/notifications?limit=${limit}`, {}, 'en', { retryGet: false });
+export const officerExportCsv = (token) => request('/api/officer/export.csv', bearer(token));
 export const advanceComplaintToken = (token, id, days) => request(`/api/complaints/${encodeURIComponent(id)}/advance`, { method: 'POST', body: JSON.stringify({ days }), ...bearer(token) });
 
-const api = { advanceComplaint, verifyComplaint, supportComplaint, getAnalytics, officerList, officerAck, officerResolve, clientId, logEvent, interpret, createComplaint, newRequestId, getComplaint, getComplaints, resolveComplaint, demoAdvance, demoReset, getClock, health, officerLogin, officerMe, officerListToken, officerAckToken, officerResolveToken, officerAudit, advanceComplaintToken };
+const api = { advanceComplaint, verifyComplaint, supportComplaint, getAnalytics, getAccountability, officerList, officerAck, officerResolve, clientId, logEvent, interpret, createComplaint, newRequestId, getComplaint, getComplaints, resolveComplaint, demoAdvance, demoReset, getClock, health, officerLogin, officerMe, officerListToken, officerAckToken, officerResolveToken, officerAudit, officerNotifications, officerExportCsv, advanceComplaintToken };
 export default api;

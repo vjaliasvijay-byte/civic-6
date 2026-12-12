@@ -12,6 +12,7 @@ const SUITES = [
   { file: 'scripts/p3-test.mjs', env: { FILE_LIMIT_PER_HOUR: '5' } },
   { file: 'scripts/batch3-test.mjs' },
   { file: 'scripts/officer-auth-test.mjs', env: { SESSION_SECRET: 'batch4-test-secret', DEMO_PASSWORD: 'civicdemo2026' } },
+  { file: 'scripts/batch5-test.mjs', env: { SESSION_SECRET: 'batch5-test-secret', DEMO_PASSWORD: 'civicdemo2026', NOTIFY_WEBHOOK_URL: '' } },
   { file: 'scripts/queue-test.mjs', noServer: true }, // pure, no server needed
 ];
 const wanted = process.argv.slice(2);

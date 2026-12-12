@@ -89,6 +89,33 @@ export default function Insights() {
         </section>
 
         <section className="card p-5 sm:p-6">
+          <h2 className="font-bold mb-1">Accountability by level and area</h2>
+          <p className="text-xs text-ink/50 mb-4">How fast each ladder level acknowledges and resolves, and how each area is doing. Includes labelled sample data — treat small n as directional, not performance.</p>
+          {(() => {
+            const acc = d.accountability;
+            if (!acc) return <p className="text-sm text-ink/50">No data yet.</p>;
+            const LVL = { 1: 'Junction Engineer', 2: 'Assistant Engineer', 3: 'Executive Engineer', 4: 'Zonal Officer' };
+            const Row = ({ label, m }) => (
+              <li className="py-2 flex flex-wrap gap-x-4 gap-y-1 items-baseline text-sm border-b border-ink/5 last:border-0">
+                <span className="font-semibold w-44 shrink-0">{label}</span>
+                <span className="text-ink/70">handled <b>{m.handled}</b></span>
+                <span className="text-ink/70">ack <b>{m.avgAckHours ?? '—'}h</b>{m.n.ack === 0 && ' (n=0)'}</span>
+                <span className="text-ink/70">resolve <b>{m.avgResolveHours ?? '—'}h</b>{m.n.resolve === 0 && ' (n=0)'}</span>
+                <span className="text-ink/70">overdue <b>{m.overdueRate ?? '—'}%</b></span>
+                <span className="text-ink/70">reopened <b>{m.reopenRate ?? '—'}%</b></span>
+                <span className="text-ink/70">confirmed fixed <b>{m.confirmedFixedRate ?? '—'}%</b></span>
+              </li>
+            );
+            return (
+              <div className="space-y-4">
+                <ul>{Object.entries(acc.byLevel).map(([l, m]) => <Row key={l} label={`Level ${l}: ${LVL[l] || 'Admin'}`} m={m} />)}</ul>
+                <ul>{acc.byArea.slice(0, 6).map((a) => <Row key={a.area} label={a.area} m={a} />)}</ul>
+              </div>
+            );
+          })()}
+        </section>
+
+        <section className="card p-5 sm:p-6">
           <h2 className="font-bold mb-1">Time to file: voice vs typed</h2>
           <p className="text-xs text-ink/50 mb-4">{tf.note}</p>
           <div className="grid grid-cols-2 gap-3 text-center">

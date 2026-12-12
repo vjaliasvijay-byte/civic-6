@@ -3,6 +3,7 @@
 
 import db from './db.js';
 import { windowFor } from './config.js';
+import { notifyEscalation } from './notify.js';
 
 // Escalate one overdue complaint once (one level per call) — the caller loops.
 function escalateOnce(complaint, simNow) {
@@ -23,6 +24,7 @@ function escalateOnce(complaint, simNow) {
     occurredAt: new Date(simNow).toISOString(),
     newDeadline,
   });
+  notifyEscalation(complaint, { fromLevel, toLevel, atIso: new Date(simNow).toISOString() });
   return { complaintId: complaint.id, fromLevel, toLevel, newDeadline };
 }
 

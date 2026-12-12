@@ -1,6 +1,6 @@
 // SuccessCard: huge complaint ID, friendly deadline, copy button, ladder.
 import { useState } from 'react';
-import { Copy, Check, PartyPopper } from 'lucide-react';
+import { Copy, Check, PartyPopper, Timer } from 'lucide-react';
 import OfficerLadder from './OfficerLadder';
 import { friendlyDate, makeT } from '@/i18n';
 
@@ -29,6 +29,11 @@ export default function SuccessCard({ complaint, lang }) {
         <div className="text-ink/70 text-[15px]">
           {t('expectedBy')} <span className="font-bold text-ink">{friendlyDate(complaint.level_deadline, lang)}</span>
         </div>
+        {complaint.deadline_reason && (
+          <div className="inline-flex items-center gap-1.5 mt-3 bg-warn-wash text-warn rounded-full px-3 py-1 text-xs font-bold" title="Deadline shortened for a high-priority location or strong resident support">
+            <Timer size={13} /> Shortened: {complaint.deadline_reason}
+          </div>
+        )}
         <button type="button" onClick={copy} className="btn-secondary mt-5 inline-flex items-center gap-2 text-sm min-h-[44px]">
           {copied ? <Check size={17} /> : <Copy size={17} />}
           {copied ? t('copied') : t('copyId')}

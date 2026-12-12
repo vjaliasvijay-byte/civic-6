@@ -1,7 +1,7 @@
 // Officer console (/officer). Batch 4: real accounts with bearer-token sessions.
 // SIMULATED: there is no real GCC integration; the console is labelled as such.
 import { useCallback, useEffect, useState } from 'react';
-import { ShieldCheck, RefreshCw, Clock, AlertTriangle, CheckCircle2, Users, ArrowLeft, LogOut, ScrollText } from 'lucide-react';
+import { ShieldCheck, RefreshCw, Clock, AlertTriangle, CheckCircle2, Users, ArrowLeft, LogOut, ScrollText, Bell, Download } from 'lucide-react';
 import api from '@/api/client';
 import Timeline from './Timeline';
 
@@ -30,6 +30,7 @@ export default function OfficerConsole() {
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState('complaints');
   const [audit, setAudit] = useState(null);
+  const [outbox, setOutbox] = useState(null);
 
   const token = session?.token || null;
   const officer = session?.officer || null;
@@ -63,6 +64,11 @@ export default function OfficerConsole() {
     api.officerAudit(token).then((r) => setAudit(r.entries || [])).catch(() => setAudit(null));
   }, [tab, isAdmin, token]);
 
+  useEffect(() => {
+    if (tab !== 'outbox' || !token) return;
+    api.officerNotifications(token).then((r) => setOutbox(r.notifications || [])).catch(() => setOutbox(null));
+  }, [tab, token]);
+
   const login = async (e) => {
     e.preventDefault();
     setBusy(true); setMsg('');
@@ -82,6 +88,22 @@ export default function OfficerConsole() {
   const logout = () => {
     setSession(null); setRows([]); setOpenId(null); setDetail(null); setTab('complaints'); setAudit(null);
     try { sessionStorage.removeItem('cl.officer'); } catch { /* ignore */ }
+  };
+
+  const downloadCsv = () => {
+    try {
+      const t0 = token;
+      fetch('/api/officer/export.csv', { headers: { Authorization: `Bearer ${t0}` } })
+        .then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.blob(); })
+        .then((b) => {
+          const url = URL.createObjectURL(b);
+          const a = document.createElement('a');
+          a.href = url; a.download = 'civicladder-complaints.csv';
+          document.body.appendChild(a); a.click(); a.remove();
+          URL.revokeObjectURL(url);
+        })
+        .catch(() => setMsg('Could not download the CSV.'));
+    } catch { setMsg('Could not download the CSV.'); }
   };
 
   const open = async (id) => {
@@ -125,18 +147,44 @@ export default function OfficerConsole() {
             </span>
             <button type="button" className="btn-secondary text-sm !min-h-[40px] inline-flex items-center gap-1" onClick={logout}><LogOut size={14} /> Sign out</button>
             <a href="/" className="btn-secondary text-sm !min-h-[40px] inline-flex items-center gap-1"><ArrowLeft size={14} /> App</a>
+            <button type="button" className="btn-secondary text-sm !min-h-[40px] inline-flex items-center gap-1" onClick={downloadCsv} title="Download the complaints you can see as a CSV file"><Download size={14} /> CSV</button>
             <button type="button" className="btn-secondary text-sm !min-h-[40px]" onClick={() => (tab === 'audit' ? api.officerAudit(token).then((r) => setAudit(r.entries || [])) : load())} aria-label="Refresh"><RefreshCw size={16} /></button>
           </div>
         </div>
 
         <div className="flex gap-2 mb-4" role="tablist" aria-label="Console sections">
           <button type="button" role="tab" aria-selected={tab === 'complaints'} className={`chip !min-h-[40px] ${tab === 'complaints' ? '!bg-accent-wash !border-accent !text-accent-dark font-bold' : ''}`} onClick={() => setTab('complaints')}>Complaints</button>
+          <button type="button" role="tab" aria-selected={tab === 'outbox'} className={`chip !min-h-[40px] inline-flex items-center gap-1.5 ${tab === 'outbox' ? '!bg-accent-wash !border-accent !text-accent-dark font-bold' : ''}`} onClick={() => setTab('outbox')}>
+            <Bell size={14} /> Outbox
+          </button>
           {isAdmin && (
             <button type="button" role="tab" aria-selected={tab === 'audit'} className={`chip !min-h-[40px] inline-flex items-center gap-1.5 ${tab === 'audit' ? '!bg-accent-wash !border-accent !text-accent-dark font-bold' : ''}`} onClick={() => setTab('audit')}>
               <ScrollText size={14} /> Audit log
             </button>
           )}
         </div>
+
+        {tab === 'outbox' && (
+          <div className="card p-4 sm:p-5">
+            <h2 className="font-extrabold mb-1">Notifications outbox</h2>
+            <p className="text-xs text-ink/50 mb-3">SIMULATED messages (SMS/email). Every escalation, acknowledgement, resolution and reopen is stored here{isAdmin ? '' : ' for your level'}.</p>
+            {!outbox && <p className="text-sm text-ink/60">Loading…</p>}
+            {outbox && outbox.length === 0 && <p className="text-sm text-ink/60">No messages yet.</p>}
+            {outbox && outbox.length > 0 && (
+              <ul className="divide-y divide-ink/10 text-sm">
+                {outbox.map((n) => (
+                  <li key={n.id} className="py-2 flex flex-wrap gap-x-3 gap-y-1 items-baseline">
+                    <span className="font-mono text-xs text-ink/50 w-40 shrink-0">{new Date(n.created_at).toLocaleString('en-IN')}</span>
+                    <span className="text-[11px] font-bold uppercase rounded-full bg-ink/5 px-2 py-0.5 shrink-0">{n.channel}</span>
+                    <span className="text-[11px] font-bold rounded-full bg-accent-wash text-accent-dark px-2 py-0.5 shrink-0" title="Who the message is for">{n.recipient_role === 'resident' ? 'resident' : `level ${n.recipient_role}`}</span>
+                    {n.complaint_id && <span className="font-mono text-xs font-bold text-accent-dark shrink-0">{n.complaint_id}</span>}
+                    <span className="text-ink/70 flex-1">{n.message}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
 
         {tab === 'audit' && isAdmin && (
           <div className="card p-4 sm:p-5">

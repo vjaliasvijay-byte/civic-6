@@ -192,6 +192,27 @@ const MIGRATIONS = [
       }
       return true;
     } },
+  { version: 5, up: () => {
+      // Batch 5: risk-based deadlines + notifications outbox. Existing tables untouched.
+      let changed = false;
+      const cCols = new Set(all('PRAGMA table_info(complaints)').map((r) => r.name));
+      if (!cCols.has('deadline_reason')) { db.run("ALTER TABLE complaints ADD COLUMN deadline_reason TEXT NULL"); changed = true; }
+      const haveNotif = all("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'notifications'");
+      if (!haveNotif.length) {
+        db.run(`CREATE TABLE notifications (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          complaint_id TEXT NULL,
+          recipient_role TEXT NOT NULL,
+          channel TEXT NOT NULL DEFAULT 'sms',
+          message TEXT NOT NULL,
+          simulated INTEGER NOT NULL DEFAULT 1,
+          created_at TEXT NOT NULL
+        )`);
+        db.run('CREATE INDEX IF NOT EXISTS idx_notifications_at ON notifications(created_at)');
+        changed = true;
+      }
+      return changed;
+    } },
 ];
 
 function migrate() {
@@ -277,13 +298,13 @@ function nextComplaintId() {
   return `CL-${next}`;
 }
 
-export function insertComplaint({ category, location_text, city, severity, original_text, lang, summary_en, createdAtIso, levelDeadlineIso, inputMode = null, timeToFileMs = null, isDemo = 0, lat = null, lng = null, clientId = null, requestId = null }) {
+export function insertComplaint({ category, location_text, city, severity, original_text, lang, summary_en, createdAtIso, levelDeadlineIso, inputMode = null, timeToFileMs = null, isDemo = 0, lat = null, lng = null, clientId = null, requestId = null, deadlineReason = null }) {
   const id = nextComplaintId();
   run(
     `INSERT INTO complaints
-       (id, category, location_text, city, severity, original_text, lang, summary_en, status, current_level, level_deadline, created_at, updated_at, resolved_at, input_mode, time_to_file_ms, is_demo, lat, lng, client_id, request_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', 1, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)`,
-    [id, category, location_text, city, severity, original_text, lang, summary_en, levelDeadlineIso || createdAtIso, createdAtIso, createdAtIso, inputMode, timeToFileMs, isDemo ? 1 : 0, lat, lng, clientId, requestId]
+       (id, category, location_text, city, severity, original_text, lang, summary_en, status, current_level, level_deadline, created_at, updated_at, resolved_at, input_mode, time_to_file_ms, is_demo, lat, lng, client_id, request_id, deadline_reason)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', 1, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [id, category, location_text, city, severity, original_text, lang, summary_en, levelDeadlineIso || createdAtIso, createdAtIso, createdAtIso, inputMode, timeToFileMs, isDemo ? 1 : 0, lat, lng, clientId, requestId, deadlineReason]
   );
   return getComplaint(id);
 }
@@ -342,7 +363,7 @@ export function logEvent(id, { kind, level, reason, at }) {
   run(`INSERT INTO escalations (complaint_id, from_level, to_level, reason, occurred_at, kind) VALUES (?, ?, ?, ?, ?, ?)`, [id, level, level, reason, at, kind]);
 }
 
-const EDITABLE = new Set(['status', 'current_level', 'level_deadline', 'updated_at', 'resolved_at', 'verified', 'resolution_note', 'reopen_count', 'ack_at', 'support_count']);
+const EDITABLE = new Set(['status', 'current_level', 'level_deadline', 'updated_at', 'resolved_at', 'verified', 'resolution_note', 'reopen_count', 'ack_at', 'support_count', 'deadline_reason']);
 export function setFields(id, fields) {
   const keys = Object.keys(fields).filter((k) => EDITABLE.has(k));
   if (!keys.length) return getComplaint(id);
@@ -373,6 +394,23 @@ export function insertUsageEvent({ clientId, event, mode, meta, createdAtIso }) 
 
 export function getUsageEvents() {
   return all('SELECT * FROM usage_events ORDER BY created_at ASC');
+}
+
+// ---------- notifications outbox (Batch 5) ----------
+// Every message is stored (simulated=1). If NOTIFY_WEBHOOK_URL is set, the same JSON is
+// POSTed to it; a webhook failure is logged and never affects the request.
+export function insertNotification({ complaintId = null, recipientRole, channel = 'sms', message, createdAtIso }) {
+  run('INSERT INTO notifications (complaint_id, recipient_role, channel, message, simulated, created_at) VALUES (?, ?, ?, ?, 1, ?)',
+    [complaintId, recipientRole, channel, message, createdAtIso]);
+}
+
+export function getNotifications(limit = 200) {
+  return all('SELECT * FROM notifications ORDER BY created_at DESC, id DESC LIMIT ?', [Math.min(Math.max(1, limit), 500)]);
+}
+
+export function countNotifications() {
+  const row = get('SELECT COUNT(*) AS n FROM notifications');
+  return row ? row.n : 0;
 }
 
 // ---------- officers + audit (Batch 4) ----------
@@ -454,6 +492,9 @@ const api = {
   countOfficers,
   insertAudit,
   getAudit,
+  insertNotification,
+  getNotifications,
+  countNotifications,
 };
 
 export default api;

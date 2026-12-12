@@ -4,7 +4,7 @@ import { Router } from 'express';
 import db from '../db.js';
 import { runEscalations } from '../escalation.js';
 import { extractBest } from '../nlp/extract.js';
-import { LEVELS, CATEGORIES, SEVERITIES, windowFor } from '../config.js';
+import { LEVELS, CATEGORIES, SEVERITIES, deadlineFor } from '../config.js';
 import { badRequest, isNonEmptyString, isLang } from './util.js';
 import { askIdReply, notFoundReply, unknownReply, statusReply } from '../messages.js';
 import { toEnglishLocation } from '../nlp/extract.js';
@@ -128,7 +128,9 @@ router.post('/complaints', actionLimit('file'), (req, res) => {
 
   const nowMs = simNow();
   const createdAt = new Date(nowMs).toISOString();
-  const levelDeadline = new Date(nowMs + windowFor(severity)).toISOString();
+  // Risk-based deadline (Batch 5): sensitive places or strong resident backing halve the window.
+  const { ms: windowMs, reason: deadlineReason } = deadlineFor(severity, { locationText: location_text, originalText: original_text, supportCount: 0 });
+  const levelDeadline = new Date(nowMs + windowMs).toISOString();
 
   const summaryEn = `${category.charAt(0)}${category.slice(1).toLowerCase()} reported at ${toEnglishLocation(location_text.trim(), lang)}`;
 
@@ -148,6 +150,7 @@ router.post('/complaints', actionLimit('file'), (req, res) => {
     lng: lngN,
     clientId: deviceKey(req) ? String(req.get('x-client-id')).trim() : null,
     requestId: reqId,
+    deadlineReason,
   });
 
   // Same shape as GET /api/complaints/:id so the UI never sees a partial object.
