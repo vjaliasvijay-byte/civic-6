@@ -57,3 +57,20 @@ Run: `npm install && npm run dev` (port 3000). `npm run test:all` runs every sui
 - All verification is scripted text + real servers. The new hands-free conversations have not run with a real microphone; the confirm screen's draft_corrected logging has not been exercised in a real browser (needs a manual Chrome pass).
 - Tamil strings added in Batch 3 (followUpAsk/Yes/No, hf.followUpAsk, hf.clarifyCategory, hf.clarifyFail, clarifyCategoryReply) still need native-speaker review; real Tamil speech remains unverified.
 - Field-accuracy numbers come from scripted test events only; no real-user data yet — the panel correctly shows the small-sample warning.
+
+## Batch 4 — Officer accounts, role scoping, lockout, audit (verified 12 Dec 2026)
+
+**Files:** `server/auth.js` (scrypt password hashing + per-officer salt, HMAC-signed bearer tokens with 8h expiry, login lockout 5 failures / 15 min per username+IP), `server/db.js` (migration v4: `officers` + `audit_log` tables, `insertOfficer`/`getOfficerByUsername`/`countOfficers`/`insertAudit`/`getAudit`), `server/seed.js` (demo accounts officer1–officer4 at levels 1–4 + admin, password from `DEMO_PASSWORD`, default `civicdemo2026`; idempotent), `server/routes/extra.js` (`POST /api/officer/login`, `officerAuth` bearer middleware, level-scoped `canSee`, admin-only `GET /api/officer/audit`, audit writes for LOGIN / LOGIN_FAIL / ACK / RESOLVE / REOPEN_VIEW).
+
+**LEGACY_PIN wiring (test servers):** `scripts/run-all.mjs` boots every suite's server with `LEGACY_PIN=1` (plus per-suite env; the auth suite gets `SESSION_SECRET=batch4-test-secret` and `DEMO_PASSWORD=civicdemo2026`), and `scripts/handsfree-sim.mjs` boots its own server with `LEGACY_PIN=1`. The auth suite additionally boots a second server in production mode WITHOUT the flag and proves the PIN is rejected there (401) while bearer tokens still work. In production the PIN is off by default; tokens are the only path.
+
+**Tests:** `scripts/officer-auth-test.mjs` (37 checks, registered in `npm run test:all`) — login happy path, wrong password / unknown user / missing password; forged, wrong-secret-signed, tampered (level escalation) and correctly-signed expired tokens all rejected 401 BAD_TOKEN; level scoping (officer1 sees only level-1 complaints, admin sees all, out-of-scope detail/resolve/ack -> 403 FORBIDDEN_LEVEL); lockout (5th failure locks, correct password then 429 LOCKED_OUT, other usernames unaffected); audit log contains LOGIN, LOGIN_FAIL, ACK, RESOLVE, REOPEN_VIEW naming the complaint; audit endpoint admin-only (403 for officer1); legacy PIN on/off gating.
+
+**Migration verification:** a live boot reports applied versions `[1,2,3,4]`; `usage_events`, `officers` (username/name/level/password_hash/salt/active/created_at) and `audit_log` (actor/action/complaint_id/detail/at) exist with the expected columns. v3 and v4 are idempotent (checked existence before creating) and never touched existing complaint tables.
+
+**Test runs (12 Dec 2026):** test:all — ALL SUITES PASSED, 306 checks, 0 failures (extractor 32, commands 62, handsfree-sim 26, smoke 19, P0 11, P2 40, P3 29, batch3 29, officer-auth 37, queue 22; offscript 61/61 phrases, held-out 29/30 — the known Mount Road/Thousand Lights miss, unchanged). `npm run typecheck` 0 errors. `npm run lint` 0 errors, 3 warnings (2 pre-existing react-refresh/fast-refresh, 1 react-hooks/exhaustive-deps in App.tsx). Production build succeeded (index-JYBsaVNE.js, 254 kB, gzip 78 kB).
+
+**Remaining limitations (do not overstate):**
+- Officer console login UI is not wired to the new token flow in the browser yet — the React console still uses the legacy PIN path (which stays enabled outside production). The API is fully token-based and tested; the frontend swap is follow-up work.
+- Lockout counters are in-memory: a server restart clears attempts (documented in `server/auth.js`).
+- All verification is scripted text + real servers; no new browser pass was done for Batch 4 (the screens are unchanged from Batch 3, which still needs its manual Chrome pass).
